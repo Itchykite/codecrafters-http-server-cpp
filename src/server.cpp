@@ -9,6 +9,8 @@
 #include <sys/stat.h>
 #include <arpa/inet.h>
 #include <fstream>
+#include <iomanip>
+#include <zlib.h>
 
 std::string base_directory = ".";
 
@@ -16,6 +18,45 @@ inline bool is_file_exists(const std::string& name)
 {
     struct stat buffer;
     return (stat(name.c_str(), &buffer) == 0);
+}
+
+std::string compress_to_gzip(const std::string& str, int level = Z_BEST_COMPRESSION)
+{
+    z_stream zs;
+    memset(&zs, 0, sizeof(zs));
+
+    if (deflateInit2(&zs, level, Z_DEFLATED, 15 + 16, 8, Z_DEFAULT_STRATEGY) != Z_OK)
+        throw(std::runtime_error("deflateInit2 failed while compressing."));
+
+    zs.next_in = (Bytef*)str.data();
+    zs.avail_in = str.size();
+
+    int ret;
+    char outbuffer[32768];
+    std::string outstring;
+
+    do 
+    {
+        zs.next_out = reinterpret_cast<Bytef*>(outbuffer);
+        zs.avail_out = sizeof(outbuffer);
+
+        ret = deflate(&zs, Z_FINISH);
+
+        if (outstring.size() < zs.total_out) 
+        {
+            outstring.append(outbuffer, zs.total_out - outstring.size());
+        }
+    } 
+    while (ret == Z_OK);
+
+    deflateEnd(&zs);
+
+    if (ret != Z_STREAM_END) 
+    {
+        throw(std::runtime_error("Exception during zlib compression: " + std::to_string(ret)));
+    }
+
+    return outstring;
 }
 
 void handle_client(int client_accept) 
@@ -52,11 +93,11 @@ void handle_client(int client_accept)
         else 
         {
             std::string accept_encoding_body = request.substr(pos + 17);
-            std::cout << accept_encoding_body;
             
             if (accept_encoding_body.find("gzip") != std::string::npos) 
             {
-                message = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Encoding: gzip\r\nContent-Length: " + std::to_string(path.substr(5).size() - 1) + "\r\n\r\n" + path.substr(6);
+                std::string compressed_body = compress_to_gzip(path.substr(6));
+                message = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Encoding: gzip\r\nContent-Length: " + std::to_string(compressed_body.size()) + "\r\n\r\n" + compressed_body;
             }
             else 
             {

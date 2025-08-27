@@ -86,6 +86,15 @@ int main(int argc, char **argv)
     {
         message = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: " + std::to_string(path.substr(5).size() - 1) + "\r\n\r\n" + path.substr(6);
     }
+    else if (method == "GET" && path.substr(1,11) == "user-agent")
+    {
+        size_t pos = request.find("User-Agent");
+
+        std::string user_agent_body = request.substr(pos + 12);
+        std::cout << user_agent_body;
+
+        message = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: " + std::to_string(user_agent_body.size() - 4) + "\r\n\r\n" + user_agent_body; 
+    }
     else 
         message = "HTTP/1.1 404 Not Found\r\n\r\n";
 

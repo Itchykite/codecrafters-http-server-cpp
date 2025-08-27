@@ -78,6 +78,38 @@ void handle_client(int client_accept)
             }
         }
     }
+    else if (method == "POST" && path.substr(1, 5) == "files")
+    {
+        if (path.size() <= 7)
+        {
+            message = "HTTP/1.1 400 Bad Request\r\n\r\n";
+        }
+        else 
+        {
+            std::string post_path = base_directory + "/" + path.substr(7);
+
+            size_t body_pos = request.find("\r\n\r\n");
+            if (body_pos == std::string::npos) 
+            {
+                std::cout << "No body in request\n"; 
+                return;
+            }
+            std::string body = request.substr(body_pos + 4);
+            size_t last_newline = body.find_last_of("\r\n");
+            std::string last_line;
+
+            if (last_newline == std::string::npos) 
+                last_line = body;
+            else 
+                last_line = body.substr(last_newline + 1);
+
+            std::ofstream post_file(post_path);
+            post_file << last_line;
+            post_file.close();
+
+            message = "HTTP/1.1 201 Created\r\n\r\n";
+        }
+    }
     else 
         message = "HTTP/1.1 404 Not Found\r\n\r\n";
 

@@ -6,7 +6,17 @@
 #include <unistd.h>
 #include <sys/types.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <arpa/inet.h>
+#include <fstream>
+
+std::string base_directory = ".";
+
+inline bool is_file_exists(const std::string& name)
+{
+    struct stat buffer;
+    return (stat(name.c_str(), &buffer) == 0);
+}
 
 void handle_client(int client_accept) 
 {
@@ -43,6 +53,30 @@ void handle_client(int client_accept)
         std::cout << user_agent_body;
 
         message = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: " + std::to_string(user_agent_body.size() - 4) + "\r\n\r\n" + user_agent_body; // -4 because of \r\n 
+    }
+    else if (method == "GET" && path.substr(1, 5) == "files")
+    {
+        if (path.size() <= 7)
+        {
+            message = "HTTP/1.1 400 Bad Request\r\n\r\n";
+        }
+        else 
+        {
+            std::string filename = base_directory + "/" + path.substr(7);
+
+            if (is_file_exists(filename))
+            {
+                std::ifstream ifs(filename);
+                std::string file_content((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+
+                message = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: " + std::to_string(file_content.size()) + "\r\n\r\n" + file_content; 
+            }
+            else 
+            {
+                std::cerr << "File does not exist\n";
+                message = "HTTP/1.1 404 Not Found\r\n\r\n";
+            }
+        }
     }
     else 
         message = "HTTP/1.1 404 Not Found\r\n\r\n";
@@ -88,6 +122,11 @@ int main(int argc, char **argv)
     {
         std::cerr << "listen failed\n";
         return 1;
+    }
+
+    if (argc >= 3 && std::string(argv[1]) == "--directory")
+    {
+        base_directory = std::string(argv[2]);
     }
 
     while (true)

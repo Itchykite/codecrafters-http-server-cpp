@@ -7,6 +7,7 @@
 #include <sys/socket.h>
 #include <arpa/inet.h>
 #include <netdb.h>
+#include <sstream>
 
 int main(int argc, char **argv) 
 {
@@ -58,11 +59,36 @@ int main(int argc, char **argv)
         std::cerr << "accept failed\n";
         return 1;
     }
+    
+    char buffer[2048];
+    ssize_t client_request = recv(client_accept, buffer, sizeof(buffer) - 1, 0);
 
-    std::cout << "Client connected\n";
-    send(client_accept, "HTTP/1.1 200 OK\r\n\r\n", 20, 0);
+    if (client_request < 0)
+    {
+        std::cerr << "recv failed\n";
+        close(server_fd);
+        close(client_accept);
+        return 1;
+    }
+
+    buffer[client_request] = '\0';
+
+    std::string request(buffer, client_request);
+    std::istringstream iss(request);
+
+    std::string method, path, version;
+    iss >> method >> path >> version;
+
+    std::string message;
+    if (method == "GET" && path == "/")
+        message = "HTTP/1.1 200 OK\r\n\r\n";
+    else 
+        message = "HTTP/1.1 404 Not Found\r\n\r\n";
+
+    send(client_accept, message.c_str(), message.size(), 0);
 
     close(server_fd);
+    close(client_accept);
 
     return 0;
 }

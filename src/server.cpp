@@ -1,13 +1,55 @@
 #include <iostream>
-#include <cstdlib>
 #include <string>
 #include <cstring>
+#include <sstream>
+#include <thread>
 #include <unistd.h>
 #include <sys/types.h>
 #include <sys/socket.h>
 #include <arpa/inet.h>
-#include <netdb.h>
-#include <sstream>
+
+void handle_client(int client_accept) 
+{
+    char buffer[2048];
+    ssize_t client_request = recv(client_accept, buffer, sizeof(buffer) - 1, 0);
+
+    if (client_request < 0)
+    {
+        std::cerr << "recv failed\n";
+        close(client_accept);
+        return;
+    }
+
+    buffer[client_request] = '\0';
+
+    std::string request(buffer, client_request);
+    std::istringstream iss(request);
+
+    std::string method, path, version;
+    iss >> method >> path >> version;
+
+    std::string message;
+    if (method == "GET" && path == "/")
+        message = "HTTP/1.1 200 OK\r\n\r\n";
+    else if (method == "GET" && path.substr(1, 4) == "echo") 
+    {
+        message = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: " + std::to_string(path.substr(5).size() - 1) + "\r\n\r\n" + path.substr(6);
+    }
+    else if (method == "GET" && path.substr(1,11) == "user-agent")
+    {
+        size_t pos = request.find("User-Agent");
+
+        std::string user_agent_body = request.substr(pos + 12);
+        std::cout << user_agent_body;
+
+        message = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: " + std::to_string(user_agent_body.size() - 4) + "\r\n\r\n" + user_agent_body; // -4 because of \r\n 
+    }
+    else 
+        message = "HTTP/1.1 404 Not Found\r\n\r\n";
+
+    send(client_accept, message.c_str(), message.size(), 0);
+    close(client_accept);
+}
 
 int main(int argc, char **argv) 
 {
@@ -48,60 +90,22 @@ int main(int argc, char **argv)
         return 1;
     }
 
-    struct sockaddr_in client_addr;
-    int client_addr_len = sizeof(client_addr);
-
-    std::cout << "Waiting for a client to connect...\n";
-
-    int client_accept = accept(server_fd, (struct sockaddr *) &client_addr, (socklen_t *) &client_addr_len);
-    if (client_accept < 0) 
+    while (true)
     {
-        std::cerr << "accept failed\n";
-        return 1;
+        struct sockaddr_in client_addr;
+        int client_addr_len = sizeof(client_addr);
+
+        int client_accept = accept(server_fd, (struct sockaddr *) &client_addr, (socklen_t *) &client_addr_len);
+        if (client_accept < 0) 
+        {
+            std::cerr << "accept failed\n";
+            continue;
+        }
+
+        std::thread(handle_client, client_accept).detach();
     }
-    
-    char buffer[2048];
-    ssize_t client_request = recv(client_accept, buffer, sizeof(buffer) - 1, 0);
-
-    if (client_request < 0)
-    {
-        std::cerr << "recv failed\n";
-        close(server_fd);
-        close(client_accept);
-        return 1;
-    }
-
-    buffer[client_request] = '\0';
-
-    std::string request(buffer, client_request);
-    std::istringstream iss(request);
-
-    std::string method, path, version;
-    iss >> method >> path >> version;
-
-    std::string message;
-    if (method == "GET" && path == "/")
-        message = "HTTP/1.1 200 OK\r\n\r\n";
-    else if (method == "GET" && path.substr(1, 4) == "echo") 
-    {
-        message = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: " + std::to_string(path.substr(5).size() - 1) + "\r\n\r\n" + path.substr(6);
-    }
-    else if (method == "GET" && path.substr(1,11) == "user-agent")
-    {
-        size_t pos = request.find("User-Agent");
-
-        std::string user_agent_body = request.substr(pos + 12);
-        std::cout << user_agent_body;
-
-        message = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: " + std::to_string(user_agent_body.size() - 4) + "\r\n\r\n" + user_agent_body; 
-    }
-    else 
-        message = "HTTP/1.1 404 Not Found\r\n\r\n";
-
-    send(client_accept, message.c_str(), message.size(), 0);
 
     close(server_fd);
-    close(client_accept);
 
     return 0;
 }

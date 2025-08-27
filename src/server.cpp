@@ -82,6 +82,10 @@ int main(int argc, char **argv)
     std::string message;
     if (method == "GET" && path == "/")
         message = "HTTP/1.1 200 OK\r\n\r\n";
+    else if (method == "GET" && path.substr(1, 4) == "echo") 
+    {
+        message = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: " + std::to_string(path.substr(5).size() - 1) + "\r\n\r\n" + path.substr(6);
+    }
     else 
         message = "HTTP/1.1 404 Not Found\r\n\r\n";
 

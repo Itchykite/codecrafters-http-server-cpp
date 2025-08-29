@@ -1,4 +1,5 @@
 #include <iostream>
+#include <iterator>
 #include <string>
 #include <cstring>
 #include <sstream>
@@ -59,121 +60,153 @@ std::string compress_to_gzip(const std::string& str, int level = Z_BEST_COMPRESS
     return outstring;
 }
 
-void handle_client(int client_accept) 
+void handle_client(int client_accept)
 {
-    char buffer[2048];
-    ssize_t client_request = recv(client_accept, buffer, sizeof(buffer) - 1, 0);
+    std::string buffer_str;
+    char buffer[4096];
+    bool connection_open = true;
 
-    if (client_request < 0)
+    auto get_content_length = [](const std::string& headers) -> int 
     {
-        std::cerr << "recv failed\n";
-        close(client_accept);
-        return;
-    }
-
-    buffer[client_request] = '\0';
-
-    std::string request(buffer, client_request);
-    std::istringstream iss(request);
-
-    std::string method, path, version;
-    iss >> method >> path >> version;
-
-    std::string message;
-    if (method == "GET" && path == "/")
-        message = "HTTP/1.1 200 OK\r\n\r\n";
-    else if (method == "GET" && path.substr(1, 4) == "echo") 
-    {
-        size_t pos = request.find("Accept-Encoding: ");
-
-        if (pos == std::string::npos) 
+        std::istringstream iss(headers);
+        std::string line;
+        while (std::getline(iss, line)) 
         {
-            message = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: " + std::to_string(path.substr(5).size() - 1) + "\r\n\r\n" + path.substr(6);
-        }
-        else 
-        {
-            std::string accept_encoding_body = request.substr(pos + 17);
-            
-            if (accept_encoding_body.find("gzip") != std::string::npos) 
+            auto pos = line.find("Content-Length:");
+            if (pos != std::string::npos) 
             {
-                std::string compressed_body = compress_to_gzip(path.substr(6));
-                message = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Encoding: gzip\r\nContent-Length: " + std::to_string(compressed_body.size()) + "\r\n\r\n" + compressed_body;
-            }
-            else 
-            {
-                message = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: " + std::to_string(path.substr(5).size() - 1) + "\r\n\r\n" + path.substr(6);
+                line = line.substr(pos + 15);
+                return std::stoi(line);
             }
         }
-    }
-    else if (method == "GET" && path.substr(1,11) == "user-agent")
+        return 0;
+    };
+
+    while (connection_open)
     {
-        size_t pos = request.find("User-Agent");
+        ssize_t client_request = recv(client_accept, buffer, sizeof(buffer) - 1, 0);
+        if (client_request <= 0) break;
+        buffer[client_request] = '\0';
+        buffer_str += std::string(buffer, client_request);
 
-        std::string user_agent_body = request.substr(pos + 12);
-        std::cout << user_agent_body;
-
-        message = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: " + std::to_string(user_agent_body.size() - 4) + "\r\n\r\n" + user_agent_body; // -4 because of \r\n 
-    }
-    else if (method == "GET" && path.substr(1, 5) == "files")
-    {
-        if (path.size() <= 7)
+        while (true) 
         {
-            message = "HTTP/1.1 400 Bad Request\r\n\r\n";
-        }
-        else 
-        {
-            std::string filename = base_directory + "/" + path.substr(7);
+            size_t req_end = buffer_str.find("\r\n\r\n");
+            if (req_end == std::string::npos)
+                break;
 
-            if (is_file_exists(filename))
+            std::string headers = buffer_str.substr(0, req_end + 4);
+            std::istringstream iss(headers);
+            std::string method, path, version;
+            iss >> method >> path >> version;
+
+            int content_length = 0;
+            if (method == "POST")
+                content_length = get_content_length(headers);
+
+            size_t total_len = req_end + 4 + content_length;
+            if (buffer_str.size() < total_len)
+                break;
+
+            std::string message;
+            bool connection_close = (headers.find("Connection: close") != std::string::npos);
+
+            if (method == "GET" && path == "/")
             {
-                std::ifstream ifs(filename);
-                std::string file_content((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
-
-                message = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: " + std::to_string(file_content.size()) + "\r\n\r\n" + file_content; 
+                message = "HTTP/1.1 200 OK\r\n\r\n";
             }
-            else 
+            else if (method == "GET" && path.substr(1, 4) == "echo")
             {
-                std::cerr << "File does not exist\n";
+                size_t pos = headers.find("Accept-Encoding: ");
+                if (pos == std::string::npos)
+                {
+                    std::string echo_body = path.substr(6);
+                    message = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: " + std::to_string(echo_body.size()) + "\r\n\r\n" + echo_body;
+                }
+                else
+                {
+                    size_t end = headers.find("\r\n", pos);
+                    std::string accept_encoding_body = headers.substr(pos + 17, end - (pos + 17));
+                    if (accept_encoding_body.find("gzip") != std::string::npos)
+                    {
+                        std::string compressed_body = compress_to_gzip(path.substr(6));
+                        message = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Encoding: gzip\r\nContent-Length: " + std::to_string(compressed_body.size()) + "\r\n\r\n" + compressed_body;
+                    }
+                    else
+                    {
+                        std::string echo_body = path.substr(6);
+                        message = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: " + std::to_string(echo_body.size()) + "\r\n\r\n" + echo_body;
+                    }
+                }
+            }
+            else if (method == "GET" && path.substr(1,11) == "user-agent")
+            {
+                size_t pos = headers.find("User-Agent:");
+                std::string user_agent_body;
+                if (pos != std::string::npos) 
+                {
+                    size_t end = headers.find("\r\n", pos);
+                    user_agent_body = headers.substr(pos + 11, end - (pos + 11));
+                    user_agent_body.erase(0, user_agent_body.find_first_not_of(" "));
+                }
+                message = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: " + std::to_string(user_agent_body.size()) + "\r\n\r\n" + user_agent_body;
+            }
+            else if (method == "GET" && path.substr(1, 5) == "files")
+            {
+                if (path.size() <= 7)
+                {
+                    message = "HTTP/1.1 400 Bad Request\r\n\r\n";
+                }
+                else
+                {
+                    std::string filename = base_directory + "/" + path.substr(7);
+                    if (is_file_exists(filename))
+                    {
+                        std::ifstream ifs(filename, std::ios::binary);
+                        std::string file_content((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+                        message = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: " + std::to_string(file_content.size()) + "\r\n\r\n" + file_content;
+                    }
+                    else
+                    {
+                        message = "HTTP/1.1 404 Not Found\r\n\r\n";
+                    }
+                }
+            }
+            else if (method == "POST" && path.substr(1, 5) == "files")
+            {
+                if (path.size() <= 7)
+                {
+                    message = "HTTP/1.1 400 Bad Request\r\n\r\n";
+                }
+                else
+                {
+                    std::string post_path = base_directory + "/" + path.substr(7);
+                    std::string body = buffer_str.substr(req_end + 4, content_length);
+                    std::ofstream post_file(post_path, std::ios::binary);
+                    post_file << body;
+                    post_file.close();
+                    message = "HTTP/1.1 201 Created\r\n\r\n";
+                }
+            }
+            else
+            {
                 message = "HTTP/1.1 404 Not Found\r\n\r\n";
             }
-        }
-    }
-    else if (method == "POST" && path.substr(1, 5) == "files")
-    {
-        if (path.size() <= 7)
-        {
-            message = "HTTP/1.1 400 Bad Request\r\n\r\n";
-        }
-        else 
-        {
-            std::string post_path = base_directory + "/" + path.substr(7);
 
-            size_t body_pos = request.find("\r\n\r\n");
-            if (body_pos == std::string::npos) 
+            if (connection_close)
+                message.insert(message.find("\r\n\r\n"), "\r\nConnection: close");
+
+            send(client_accept, message.c_str(), message.size(), 0);
+
+            if (connection_close) 
             {
-                std::cout << "No body in request\n"; 
-                return;
+                connection_open = false;
+                break;
             }
-            std::string body = request.substr(body_pos + 4);
-            size_t last_newline = body.find_last_of("\r\n");
-            std::string last_line;
 
-            if (last_newline == std::string::npos) 
-                last_line = body;
-            else 
-                last_line = body.substr(last_newline + 1);
-
-            std::ofstream post_file(post_path);
-            post_file << last_line;
-            post_file.close();
-
-            message = "HTTP/1.1 201 Created\r\n\r\n";
+            buffer_str = buffer_str.substr(total_len);
         }
     }
-    else 
-        message = "HTTP/1.1 404 Not Found\r\n\r\n";
-
-    send(client_accept, message.c_str(), message.size(), 0);
     close(client_accept);
 }
 
